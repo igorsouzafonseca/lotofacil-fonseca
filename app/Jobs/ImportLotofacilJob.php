@@ -3,27 +3,17 @@
 namespace App\Jobs;
 
 use App\Models\Importacao;
-use Illuminate\Bus\Queueable;
-use Illuminate\Contracts\Queue\ShouldQueue;
-use Illuminate\Foundation\Bus\Dispatchable;
-use Illuminate\Queue\InteractsWithQueue;
-use Illuminate\Queue\SerializesModels;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Storage;
 
-class ImportLotofacilJob implements ShouldQueue
+class ImportLotofacilJob
 {
-    use Dispatchable, InteractsWithQueue, Queueable, SerializesModels;
-
-    public int $tries   = 1;
-    public int $timeout = 300;
-
     public function __construct(public int $importacaoId)
     {
     }
 
-    public function handle(): void
+    public function handle(): bool
     {
         ini_set('memory_limit', '512M');
         set_time_limit(0);
@@ -31,7 +21,7 @@ class ImportLotofacilJob implements ShouldQueue
         $importacao = Importacao::find($this->importacaoId);
         if (!$importacao) {
             Log::warning('ImportLotofacilJob: importação não encontrada', ['id' => $this->importacaoId]);
-            return;
+            return false;
         }
 
         $importacao->update([
@@ -40,7 +30,7 @@ class ImportLotofacilJob implements ShouldQueue
             'mensagem_erro' => null,
         ]);
 
-        // ---- CORREÇÃO: disco 'local' do Laravel 11+ = storage/app/private ----
+        // Disco 'local' do Laravel 11+ aponta para storage/app/private
         $absolute = Storage::disk('local')->path($importacao->arquivo_path);
 
         if (!is_file($absolute)) {
@@ -49,7 +39,7 @@ class ImportLotofacilJob implements ShouldQueue
                 'mensagem_erro' => "Arquivo não encontrado: {$absolute}",
                 'finalizado_em' => now(),
             ]);
-            return;
+            return false;
         }
 
         if (filesize($absolute) < 1024) {
@@ -58,7 +48,7 @@ class ImportLotofacilJob implements ShouldQueue
                 'mensagem_erro' => "Arquivo suspeito (tamanho " . filesize($absolute) . " bytes): {$absolute}",
                 'finalizado_em' => now(),
             ]);
-            return;
+            return false;
         }
 
         $mtime = filemtime($absolute);
@@ -85,7 +75,7 @@ class ImportLotofacilJob implements ShouldQueue
 
             if ($sucesso && $resultado['processadas'] === 0 && $resultado['importadas'] === 0) {
                 $sucesso = false;
-                $output .= "\n[Job] Comando não emitiu RESULTADO válido. Possível falha silenciosa.";
+                $output .= "\n[Execução] Comando não emitiu RESULTADO válido. Possível falha silenciosa.";
             }
 
             Log::info('ImportLotofacilJob: resultado', [
@@ -103,6 +93,8 @@ class ImportLotofacilJob implements ShouldQueue
                 'mensagem_erro'      => $sucesso ? null : $this->extrairErro($output),
                 'finalizado_em'      => now(),
             ]);
+
+            return $sucesso;
         } catch (\Throwable $e) {
             $importacao->update([
                 'status'        => 'falhou',

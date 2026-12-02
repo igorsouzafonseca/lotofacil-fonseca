@@ -24,7 +24,6 @@ class ImportController extends Controller
     public function store(Request $request)
     {
         // --- 1. Validação ---
-        // Aceita .csv, .txt e .xlsx (a Caixa só fornece .xlsx)
         $request->validate([
             'csv_file' => ['required', 'file', 'mimes:csv,txt,xlsx,xls', 'max:10240'],
         ], [
@@ -32,14 +31,6 @@ class ImportController extends Controller
             'csv_file.mimes'    => 'O arquivo precisa ser .csv, .txt, .xlsx ou .xls.',
             'csv_file.max'      => 'O arquivo não pode passar de 10MB.',
         ]);
-
-        // --- 2. Impede importações simultâneas (com lock para evitar corrida) ---
-        $emAndamento = Importacao::whereIn('status', ['pendente', 'processando'])->exists();
-        if ($emAndamento) {
-            return back()->withErrors([
-                'csv_file' => 'Já existe uma importação em andamento. Aguarde finalizar.',
-            ]);
-        }
 
         $file = $request->file('csv_file');
 
@@ -49,8 +40,20 @@ class ImportController extends Controller
             ]);
         }
 
-        // --- 3. Grava o arquivo de forma atômica e verificável ---
-        // O storeAs retorna false em falha; antes o código ignorava isso.
+        // --- 2. Impede importações simultâneas com lock ---
+        $emAndamento = DB::transaction(function () {
+            return Importacao::whereIn('status', ['pendente', 'processando'])
+                ->lockForUpdate()
+                ->exists();
+        });
+
+        if ($emAndamento) {
+            return back()->withErrors([
+                'csv_file' => 'Já existe uma importação em andamento. Aguarde finalizar.',
+            ]);
+        }
+
+        // --- 3. Grava o arquivo de forma verificável ---
         $stored = $file->storeAs('', 'lotofacil.csv', 'local');
 
         if ($stored === false) {
@@ -58,24 +61,26 @@ class ImportController extends Controller
                 'original' => $file->getClientOriginalName(),
                 'erro'     => $file->getErrorMessage(),
             ]);
+
             return back()->withErrors([
                 'csv_file' => 'Não foi possível salvar o arquivo no servidor. Verifique permissões de storage/app.',
             ]);
         }
 
-        // --- 4. Confirma que o arquivo realmente foi sobrescrito ---
+        // --- 4. Confirma que o arquivo realmente foi gravado ---
         $absolute = Storage::disk('local')->path($stored);
 
         if (!is_file($absolute) || filesize($absolute) === 0) {
             Log::error('ImportController: arquivo salvo está vazio ou ausente', [
                 'path' => $absolute,
             ]);
+
             return back()->withErrors([
                 'csv_file' => 'O arquivo salvo está vazio ou inacessível. Tente novamente.',
             ]);
         }
 
-        // --- 5. Cria o registro e dispara o Job ---
+        // --- 5. Cria o registro e executa diretamente (sem fila) ---
         $importacao = Importacao::create([
             'arquivo_original' => $file->getClientOriginalName(),
             'arquivo_path'     => $stored, // 'lotofacil.csv'
@@ -83,18 +88,37 @@ class ImportController extends Controller
             'user_id'          => auth()->id(),
         ]);
 
-        ImportLotofacilJob::dispatch($importacao->id);
-
-        Log::info('ImportController: importação agendada', [
+        Log::info('ImportController: importação iniciada de forma síncrona', [
             'importacao_id' => $importacao->id,
             'arquivo'       => $absolute,
             'tamanho'       => filesize($absolute),
             'mtime'         => date('c', filemtime($absolute)),
         ]);
 
-        return redirect()
-            ->route('admin.importacoes')
-            ->with('sucesso', 'Arquivo enviado. A importação foi agendada.');
+        try {
+            $sucesso = (new ImportLotofacilJob($importacao->id))->handle();
+            $importacao->refresh();
+
+            if (!$sucesso) {
+                return redirect()
+                    ->route('admin.importacoes')
+                    ->withErrors([
+                        'csv_file' => $importacao->mensagem_erro ?? 'Falha ao importar o arquivo.',
+                    ]);
+            }
+
+            return redirect()
+                ->route('admin.importacoes')
+                ->with('sucesso', "Importação concluída: {$importacao->linhas_importadas} linha(s) importada(s).");
+        } catch (\Throwable $e) {
+            $importacao->refresh();
+
+            return redirect()
+                ->route('admin.importacoes')
+                ->withErrors([
+                    'csv_file' => $importacao->mensagem_erro ?? 'Erro inesperado durante a importação.',
+                ]);
+        }
     }
 
     /** Endpoint usado pelo polling da tela para atualizar status */
