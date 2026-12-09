@@ -1,0 +1,52 @@
+
+FROM dunglas/frankenphp:1-php8.4-alpine AS base
+
+WORKDIR /app
+
+RUN cp "$PHP_INI_DIR/php.ini-production" "$PHP_INI_DIR/php.ini"
+
+RUN install-php-extensions \
+    pdo_pgsql \
+    pgsql \
+    mbstring \
+    intl \
+    zip \
+    bcmath \
+    opcache
+
+# Etapa de instalação das dependências
+FROM base AS build
+
+COPY --from=composer:2 /usr/bin/composer /usr/bin/composer
+
+RUN apk add --no-cache unzip
+
+COPY . .
+
+RUN composer install \
+    --no-dev \
+    --no-interaction \
+    --no-progress \
+    --prefer-dist \
+    --optimize-autoloader
+
+# Etapa final
+FROM base AS runtime
+
+COPY --from=build /app /app
+
+COPY Caddyfile /etc/caddy/Caddyfile
+
+RUN mkdir -p \
+    storage/framework/cache \
+    storage/framework/sessions \
+    storage/framework/views \
+    storage/logs \
+    bootstrap/cache \
+    && chmod -R 775 storage bootstrap/cache
+
+ENV APP_ENV=production
+ENV APP_DEBUG=false
+ENV PORT=80
+
+CMD ["frankenphp", "run", "--config", "/etc/caddy/Caddyfile"]
