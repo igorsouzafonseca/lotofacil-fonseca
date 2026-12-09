@@ -7,8 +7,10 @@ FROM dunglas/frankenphp:1-php8.4-bookworm AS base
 
 WORKDIR /app
 
+# Configuração PHP para produção
 RUN cp "$PHP_INI_DIR/php.ini-production" "$PHP_INI_DIR/php.ini"
 
+# Extensões necessárias para Laravel e PostgreSQL
 RUN install-php-extensions \
     bcmath \
     mbstring \
@@ -17,6 +19,7 @@ RUN install-php-extensions \
     zip \
     opcache
 
+# Instala ferramentas do sistema
 RUN apt-get update && apt-get install -y --no-install-recommends \
     libcap2-bin \
     && rm -rf /var/lib/apt/lists/*
@@ -30,8 +33,10 @@ FROM base AS dependencies
 
 COPY --from=composer:2 /usr/bin/composer /usr/bin/composer
 
+# Copia arquivos de dependências
 COPY composer.json composer.lock ./
 
+# Instala dependências de produção
 RUN composer install \
     --no-dev \
     --no-interaction \
@@ -40,8 +45,10 @@ RUN composer install \
     --prefer-dist \
     --optimize-autoloader
 
+# Copia o restante do projeto
 COPY . .
 
+# Cria diretórios necessários
 RUN mkdir -p \
     storage/framework/cache \
     storage/framework/sessions \
@@ -50,12 +57,12 @@ RUN mkdir -p \
     storage/logs \
     bootstrap/cache
 
+# Atualiza autoload sem executar scripts
 RUN composer dump-autoload \
     --no-dev \
     --optimize \
-    --no-interaction
-
-RUN php artisan package:discover --ansi
+    --no-interaction \
+    --no-scripts
 
 
 # =========================================================
@@ -66,10 +73,13 @@ FROM base AS runtime
 
 WORKDIR /app
 
+# Copia aplicação e dependências
 COPY --from=dependencies --chown=www-data:www-data /app /app
 
+# Copia configuração do Caddy
 COPY Caddyfile /etc/frankenphp/Caddyfile
 
+# Cria diretórios e ajusta permissões
 RUN mkdir -p \
     /app/storage/framework/cache \
     /app/storage/framework/sessions \
@@ -87,15 +97,18 @@ RUN mkdir -p \
         /app/storage \
         /app/bootstrap/cache
 
+# Configurações de produção
 ENV PORT=80 \
     APP_ENV=production \
     APP_DEBUG=false \
     LOG_CHANNEL=stderr
 
+# Permite escutar na porta 80 sem root
 RUN setcap CAP_NET_BIND_SERVICE=+eip /usr/local/bin/frankenphp
 
 USER www-data
 
 EXPOSE 80
 
+# Inicializa FrankenPHP
 CMD ["frankenphp", "run", "--config", "/etc/frankenphp/Caddyfile"]
