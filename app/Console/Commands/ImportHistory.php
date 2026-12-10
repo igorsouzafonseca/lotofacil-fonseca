@@ -294,9 +294,9 @@ class ImportHistory extends Command
             $placeholders = implode(',', array_fill(0, count($ids), '?'));
 
             DB::update(
-                'UPDATE concursos SET repetidas_concurso_anterior = (CASE id '
+                'UPDATE concursos SET repetidas_concurso_anterior = CAST((CASE id '
                 . implode(' ', $cases)
-                . ')::INTEGER WHERE id IN (' . $placeholders . ')',
+                . ' END) AS INTEGER) WHERE id IN (' . $placeholders . ')',
                 array_merge($bindings, $ids)
             );
         }
