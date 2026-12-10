@@ -14,7 +14,9 @@ class GameGeneratorController extends Controller
         private GameGeneratorService $generator,
         private FrequencyAnalyzer $frequency,
         private CycleAnalyzer $cycle
-    ) {}
+    ) {
+        set_time_limit(300);
+    }
 
     public function index()
     {
