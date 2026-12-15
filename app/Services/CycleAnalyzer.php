@@ -9,12 +9,11 @@ class CycleAnalyzer
     public function getCurrentAtraso(?int $ateConcurso = null): array
     {
         $query = Concurso::orderByDesc('numero_concurso');
-
         if ($ateConcurso !== null) {
             $query->where('numero_concurso', '<', $ateConcurso);
         }
 
-        $concursos = $query->limit(50)->get();
+        $concursos = $query->limit(60)->get();
 
         $encontrados = [];
         foreach ($concursos as $index => $concurso) {
@@ -28,7 +27,7 @@ class CycleAnalyzer
 
         $atraso = [];
         for ($i = 1; $i <= 25; $i++) {
-            $atraso[$i] = $encontrados[$i] ?? 50;
+            $atraso[$i] = $encontrados[$i] ?? 60;
         }
 
         return $atraso;
@@ -37,7 +36,6 @@ class CycleAnalyzer
     public function getAverageRepetitions(int $lastN = 100, ?int $ateConcurso = null): float
     {
         $query = Concurso::orderByDesc('numero_concurso');
-
         if ($ateConcurso !== null) {
             $query->where('numero_concurso', '<', $ateConcurso);
         }
@@ -50,7 +48,6 @@ class CycleAnalyzer
 
         $total = 0;
         $pares = 0;
-
         for ($i = 1; $i < $concursos->count(); $i++) {
             $total += count(array_intersect(
                 (array) $concursos[$i - 1]->dezenas,
@@ -62,21 +59,33 @@ class CycleAnalyzer
         return $pares > 0 ? round($total / $pares, 2) : 9.0;
     }
 
+    /**
+     * Dezenas "em retorno": atraso acima do esperado geometricamente.
+     * Usa distribuição geométrica: P(atraso ≥ k) = (0.4)^k para ausência.
+     */
     public function getDezenasEmRetorno(?int $ateConcurso = null): array
     {
         $atraso = $this->getCurrentAtraso($ateConcurso);
-        $media = array_sum($atraso) / 25;
-        $desvio = sqrt(
-            array_sum(array_map(fn($x) => ($x - $media) ** 2, $atraso)) / 25
-        );
 
+        // Probabilidade de uma dezena NÃO sair em um concurso: 0.4
+        // P(atraso ≥ k) = 0.4^k. k=5 → 1%, k=3 → 6.4%
         $emRetorno = [];
         foreach ($atraso as $dezena => $dias) {
-            if ($dias > $media + 2 * $desvio) {
+            if ($dias >= 4) { // top ~10% de atraso esperado
                 $emRetorno[] = $dezena;
             }
         }
 
         return $emRetorno;
+    }
+
+    /**
+     * Retorna dezenas com atraso extremo (>5) — candidatas a "bolão estatístico".
+     */
+    public function getDezenasAtrasadas(?int $ateConcurso = null, int $limite = 5): array
+    {
+        $atraso = $this->getCurrentAtraso($ateConcurso);
+        arsort($atraso);
+        return array_slice(array_keys($atraso), 0, $limite);
     }
 }
